@@ -1,0 +1,2 @@
+# Controlled verification schedule: run pilot sources once through the scheduler path.
+* * * * * /usr/bin/curl --fail --silent --show-error --request POST --header "Authorization: Bearer ${CRON_SECRET}" --header "x-radardesk-trigger: supercronic" "${RADARDESK_CRON_URL}/api/cron/run-due-monitors?verification=pilot"

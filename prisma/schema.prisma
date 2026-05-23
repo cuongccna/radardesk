@@ -1,0 +1,274 @@
+// This is your Prisma schema file,
+// learn more about it in the docs: https://pris.ly/d/prisma-schema
+
+// Get a free hosted Postgres database in seconds: `npx create-db`
+
+generator client {
+  provider = "prisma-client"
+  output   = "../app/generated/prisma"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+model User {
+  id                String             @id @default(cuid())
+  email             String             @unique
+  name              String?
+  alertEmail        String?
+  minImportance     Importance         @default(HIGH)
+  defaultFrequency  Frequency          @default(DAILY)
+  monitors          Monitor[]
+  notifications     Notification[]
+  discoverySessions DiscoverySession[]
+  createdAt         DateTime           @default(now())
+  updatedAt         DateTime           @updatedAt
+}
+
+model Monitor {
+  id                   String                @id @default(cuid())
+  userId               String
+  user                 User                  @relation(fields: [userId], references: [id], onDelete: Cascade)
+  name                 String
+  url                  String
+  frequency            Frequency             @default(DAILY)
+  status               MonitorStatus         @default(ACTIVE)
+  lastRunAt            DateTime?
+  externalProvider     String?
+  externalWatchId      String?
+  isTest               Boolean               @default(false)
+  isPilot              Boolean               @default(false)
+  pilotVendorName      String?
+  pilotEvidenceUrl     String?
+  pilotApprovedAt      DateTime?
+  pilotStartedAt       DateTime?
+  pilotTargetEndAt     DateTime?
+  snapshots            Snapshot[]
+  changeEvents         ChangeEvent[]
+  monitorRuns          MonitorRun[]
+  discoverySuggestions DiscoverySuggestion[]
+  createdAt            DateTime              @default(now())
+  updatedAt            DateTime              @updatedAt
+
+  @@unique([userId, url])
+  @@index([userId])
+  @@index([status])
+  @@index([externalProvider])
+  @@index([externalWatchId])
+  @@index([isTest])
+  @@index([isPilot])
+}
+
+model Snapshot {
+  id                   String        @id @default(cuid())
+  monitorId            String
+  monitor              Monitor       @relation(fields: [monitorId], references: [id], onDelete: Cascade)
+  contentHash          String
+  rawContent           String
+  normalizedContent    String
+  title                String?
+  previousChangeEvents ChangeEvent[] @relation("PreviousSnapshot")
+  currentChangeEvents  ChangeEvent[] @relation("CurrentSnapshot")
+  createdAt            DateTime      @default(now())
+
+  @@index([monitorId])
+  @@index([contentHash])
+}
+
+model ChangeEvent {
+  id                 String         @id @default(cuid())
+  monitorId          String
+  monitor            Monitor        @relation(fields: [monitorId], references: [id], onDelete: Cascade)
+  previousSnapshotId String
+  previousSnapshot   Snapshot       @relation("PreviousSnapshot", fields: [previousSnapshotId], references: [id], onDelete: Restrict)
+  currentSnapshotId  String
+  currentSnapshot    Snapshot       @relation("CurrentSnapshot", fields: [currentSnapshotId], references: [id], onDelete: Restrict)
+  changeType         ChangeType     @default(UNKNOWN)
+  importance         Importance     @default(LOW)
+  summary            String?
+  diffText           String
+  aiReason           String?
+  businessImpact     String?
+  recommendedAction  String?
+  audience           String?
+  feedbackVerdict    AlertFeedbackVerdict?
+  feedbackActionTaken Boolean       @default(false)
+  feedbackNote       String?
+  feedbackAt         DateTime?
+  notifications      Notification[]
+  createdAt          DateTime       @default(now())
+
+  @@index([monitorId])
+  @@index([changeType])
+  @@index([importance])
+  @@index([feedbackVerdict])
+}
+
+model Notification {
+  id            String              @id @default(cuid())
+  userId        String
+  user          User                @relation(fields: [userId], references: [id], onDelete: Cascade)
+  changeEventId String
+  changeEvent   ChangeEvent         @relation(fields: [changeEventId], references: [id], onDelete: Cascade)
+  channel       NotificationChannel @default(EMAIL)
+  status        NotificationStatus  @default(PENDING)
+  sentAt        DateTime?
+  errorMessage  String?
+  createdAt     DateTime            @default(now())
+
+  @@index([userId])
+  @@index([changeEventId])
+  @@index([status])
+}
+
+enum Frequency {
+  DAILY
+  EVERY_6_HOURS
+  WEEKLY
+  MANUAL
+}
+
+enum MonitorStatus {
+  ACTIVE
+  PAUSED
+  ERROR
+}
+
+enum ChangeType {
+  PRICE_CHANGE
+  PRODUCT_CHANGE
+  POLICY_CHANGE
+  JOB_POSTING
+  CONTENT_CHANGE
+  PROMOTION
+  UNKNOWN
+  NO_IMPORTANT_CHANGE
+}
+
+enum Importance {
+  LOW
+  MEDIUM
+  HIGH
+  CRITICAL
+}
+
+enum AlertFeedbackVerdict {
+  USEFUL
+  NOT_USEFUL
+  TOO_NOISY
+  WRONG_SOURCE
+}
+
+enum NotificationChannel {
+  EMAIL
+  TELEGRAM
+}
+
+enum NotificationStatus {
+  PENDING
+  SENT
+  FAILED
+}
+
+model MonitorRun {
+  id               String          @id @default(cuid())
+  monitorId        String
+  monitor          Monitor         @relation(fields: [monitorId], references: [id], onDelete: Cascade)
+  cronInvocationId String?
+  cronInvocation   CronInvocation? @relation(fields: [cronInvocationId], references: [id], onDelete: SetNull)
+  status           RunStatus       @default(PENDING)
+  startedAt        DateTime        @default(now())
+  finishedAt       DateTime?
+  errorMessage     String?
+  createdAt        DateTime        @default(now())
+
+  @@index([monitorId])
+  @@index([cronInvocationId])
+  @@index([status])
+}
+
+enum RunStatus {
+  PENDING
+  SUCCESS
+  FAILED
+}
+
+model CronInvocation {
+  id             String       @id @default(cuid())
+  triggerSource  String       @default("API")
+  isVerification Boolean      @default(false)
+  status         RunStatus    @default(PENDING)
+  total          Int          @default(0)
+  ran            Int          @default(0)
+  succeeded      Int          @default(0)
+  failed         Int          @default(0)
+  skipped        Int          @default(0)
+  errorMessage   String?
+  monitorRuns    MonitorRun[]
+  startedAt      DateTime     @default(now())
+  finishedAt     DateTime?
+  createdAt      DateTime     @default(now())
+
+  @@index([status])
+  @@index([startedAt])
+}
+
+model DiscoverySession {
+  id           String                @id @default(cuid())
+  userId       String
+  user         User                  @relation(fields: [userId], references: [id], onDelete: Cascade)
+  query        String
+  status       DiscoveryStatus       @default(COMPLETED)
+  provider     String?
+  errorMessage String?
+  suggestions  DiscoverySuggestion[]
+  createdAt    DateTime              @default(now())
+  updatedAt    DateTime              @updatedAt
+
+  @@index([userId])
+  @@index([createdAt])
+  @@index([status])
+}
+
+model DiscoverySuggestion {
+  id                      String                      @id @default(cuid())
+  sessionId               String
+  session                 DiscoverySession            @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+  monitorId               String?
+  monitor                 Monitor?                    @relation(fields: [monitorId], references: [id], onDelete: SetNull)
+  url                     String
+  title                   String
+  description             String
+  reason                  String
+  confidence              Int                         @default(60)
+  sourceProvider          String
+  sourceRank              Int
+  vendorName              String?
+  registrableDomain       String?
+  verificationStatus      DiscoveryVerificationStatus @default(UNVERIFIED)
+  verificationEvidence    String?
+  verificationEvidenceUrl String?
+  verifiedAt              DateTime?
+  selected                Boolean                     @default(false)
+  rejected                Boolean                     @default(false)
+  createdAt               DateTime                    @default(now())
+  updatedAt               DateTime                    @updatedAt
+
+  @@unique([sessionId, url])
+  @@index([sessionId])
+  @@index([monitorId])
+  @@index([url])
+  @@index([verificationStatus])
+}
+
+enum DiscoveryStatus {
+  PENDING
+  COMPLETED
+  FAILED
+}
+
+enum DiscoveryVerificationStatus {
+  UNVERIFIED
+  OFFICIAL_VERIFIED
+}

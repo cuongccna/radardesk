@@ -1,0 +1,56 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: radardesk-db
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: radardesk
+      POSTGRES_PASSWORD: radardesk
+      POSTGRES_DB: radardesk
+    ports:
+      - "5434:5432"
+    volumes:
+      - radardesk_pgdata:/var/lib/postgresql/data
+      - ./docker/init-test-db.sql:/docker-entrypoint-initdb.d/init-test-db.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U radardesk"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  changedetection:
+    image: ghcr.io/dgtlmoon/changedetection.io:latest
+    container_name: radardesk-changedetection
+    hostname: changedetection
+    restart: unless-stopped
+    depends_on:
+      browser-sockpuppet-chrome:
+        condition: service_started
+    environment:
+      PORT: "5000"
+      BASE_URL: "${CHANGEDETECTION_PUBLIC_URL:-http://localhost:5000}"
+      PLAYWRIGHT_DRIVER_URL: "ws://browser-sockpuppet-chrome:3000"
+      HIDE_REFERER: "true"
+      FETCH_WORKERS: "3"
+      DISABLE_VERSION_CHECK: "true"
+    ports:
+      - "127.0.0.1:5000:5000"
+    volumes:
+      - radardesk_changedetection_data:/datastore
+
+  browser-sockpuppet-chrome:
+    image: dgtlmoon/sockpuppetbrowser:latest
+    container_name: radardesk-changedetection-browser
+    hostname: browser-sockpuppet-chrome
+    restart: unless-stopped
+    cap_add:
+      - SYS_ADMIN
+    environment:
+      SCREEN_WIDTH: "1920"
+      SCREEN_HEIGHT: "1024"
+      SCREEN_DEPTH: "16"
+      MAX_CONCURRENT_CHROME_PROCESSES: "3"
+
+volumes:
+  radardesk_pgdata:
+  radardesk_changedetection_data:

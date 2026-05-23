@@ -1,0 +1,45 @@
+{
+  "name": "radardesk",
+  "version": "0.1.0",
+  "private": true,
+  "scripts": {
+    "predev": "node scripts/run-prisma-cli.mjs generate",
+    "dev": "node node_modules/next/dist/bin/next dev",
+    "prebuild": "node scripts/run-prisma-cli.mjs generate",
+    "build": "node node_modules/next/dist/bin/next build",
+    "start": "node node_modules/next/dist/bin/next start",
+    "lint": "node node_modules/eslint/bin/eslint.js .",
+    "pretest": "node scripts/run-prisma-cli.mjs generate",
+    "test": "node scripts/run-with-esbuild.mjs node_modules/vitest/vitest.mjs run",
+    "seed": "node scripts/run-prisma-cli.mjs generate && node scripts/run-with-esbuild.mjs node_modules/tsx/dist/cli.mjs scripts/seed.ts",
+    "cron": "node scripts/run-prisma-cli.mjs generate && node scripts/run-with-esbuild.mjs node_modules/tsx/dist/cli.mjs scripts/run-due-monitors.ts",
+    "pilot:scheduler:install": "bash scripts/install-supercronic.sh",
+    "pilot:scheduler": "node scripts/start-pilot-scheduler.mjs",
+    "pilot:scheduler:verification": "node scripts/start-pilot-scheduler.mjs --verification",
+    "prisma:validate": "node scripts/run-prisma-cli.mjs validate",
+    "test:controlled-live": "node scripts/run-prisma-cli.mjs generate && node scripts/run-with-esbuild.mjs node_modules/tsx/dist/cli.mjs scripts/controlled-live-e2e.ts"
+  },
+  "dependencies": {
+    "@prisma/adapter-pg": "^7.8.0",
+    "@prisma/client": "^7.8.0",
+    "next": "16.2.6",
+    "prisma": "^7.8.0",
+    "react": "19.2.4",
+    "react-dom": "19.2.4",
+    "tldts": "^7.0.30",
+    "undici": "^6.25.0"
+  },
+  "devDependencies": {
+    "@tailwindcss/postcss": "^4",
+    "@types/node": "^20",
+    "@types/react": "^19",
+    "@types/react-dom": "^19",
+    "dotenv": "^17.4.2",
+    "eslint": "^9",
+    "eslint-config-next": "16.2.6",
+    "tailwindcss": "^4",
+    "tsx": "^4.22.3",
+    "typescript": "^5",
+    "vitest": "^4.1.6"
+  }
+}
