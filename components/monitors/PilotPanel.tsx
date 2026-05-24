@@ -20,6 +20,7 @@ type Pilot = {
   currentDay: number;
   alertPolicy: string;
   defaultFrequency: string;
+  sourceApprovalIncident: boolean;
   sources: PilotSource[];
   operation: {
     triggerSchedule: string;
@@ -106,6 +107,12 @@ export function PilotPanel() {
             Observation window: {formatDate(pilot.startedAt)} to {formatDate(pilot.targetEndAt)}. Frequency:{" "}
             {formatFrequency(pilot.defaultFrequency)}.
           </p>
+          {pilot.sourceApprovalIncident ? (
+            <p className="mt-3 border border-rose-200 bg-rose-50 px-3 py-2 text-sm text-rose-700">
+              Source approval incident: at least one pilot source was revoked and paused. Review evidence and restart
+              the measurement window before treating pilot results as commercial proof.
+            </p>
+          ) : null}
         </div>
         <dl className="grid grid-cols-3 gap-px overflow-hidden border border-zinc-200 bg-zinc-200 text-center">
           <Metric label="Sources" value={String(pilot.sources.length)} />

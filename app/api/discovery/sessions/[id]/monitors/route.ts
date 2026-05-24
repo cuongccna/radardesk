@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 
+import { listApprovedOfficialSources } from "@/lib/discovery/approvedSources";
 import { verifyOfficialDiscoverySource } from "@/lib/discovery/sourceVerification";
 import { normalizePublicHttpUrl } from "@/lib/discovery/validation";
 import { createMonitorForUser } from "@/lib/monitorCreation";
@@ -41,6 +42,13 @@ export async function POST(request: Request, context: DiscoveryCreateMonitorsRou
     return NextResponse.json({ error: "Demo user not found." }, { status: 500 });
   }
 
+  const [approvedSources, runningPilotSource] = await Promise.all([
+    listApprovedOfficialSources(user.id),
+    prisma.monitor.findFirst({
+      where: { userId: user.id, isPilot: true },
+      select: { id: true },
+    }),
+  ]);
   const session = await prisma.discoverySession.findFirst({
     where: { id, userId: user.id },
     select: { id: true },
@@ -84,7 +92,7 @@ export async function POST(request: Request, context: DiscoveryCreateMonitorsRou
       continue;
     }
 
-    const verification = verifyOfficialDiscoverySource(publicUrl);
+    const verification = verifyOfficialDiscoverySource(publicUrl, approvedSources);
     if (verification.verificationStatus !== "OFFICIAL_VERIFIED") {
       await prisma.discoverySuggestion.update({
         where: { id: suggestion.id },
@@ -104,6 +112,8 @@ export async function POST(request: Request, context: DiscoveryCreateMonitorsRou
       url: publicUrl,
       frequency: "DAILY",
       validateReachable: true,
+      status: runningPilotSource ? "PAUSED" : "ACTIVE",
+      pauseReason: runningPilotSource ? "PILOT_ISOLATION" : null,
     });
 
     if (!("error" in result) && result.monitor) {
@@ -142,7 +152,7 @@ export async function POST(request: Request, context: DiscoveryCreateMonitorsRou
     }
   }
 
-  return NextResponse.json({ created, createdMonitors, skipped });
+  return NextResponse.json({ created, createdMonitors, skipped, pausedForRunningPilot: Boolean(runningPilotSource) });
 }
 
 function normalizeResultIds(payload: unknown) {

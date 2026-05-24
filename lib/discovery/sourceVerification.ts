@@ -8,6 +8,14 @@ type OfficialVendorSource = {
   evidenceUrl: string;
 };
 
+export type ApprovedOfficialSourceRecord = {
+  vendorName: string;
+  registrableDomain: string;
+  evidenceUrl: string;
+  approvedAt: Date;
+  status: "APPROVED" | "REVOKED";
+};
+
 export type DiscoverySourceVerification = {
   vendorName: string | null;
   registrableDomain: string | null;
@@ -55,33 +63,78 @@ const officialVendorSources: OfficialVendorSource[] = [
   },
 ];
 
-export function verifyOfficialDiscoverySource(url: string): DiscoverySourceVerification {
-  const hostname = new URL(url).hostname.toLowerCase();
-  const registrableDomain = getDomain(hostname) ?? hostname;
-  const vendor = officialVendorSources.find((item) =>
-    item.registrableDomains.includes(registrableDomain),
-  );
+export function verifyOfficialDiscoverySource(
+  url: string,
+  approvedSources: readonly ApprovedOfficialSourceRecord[] = [],
+): DiscoverySourceVerification {
+  const registrableDomain = getRegistrableDomainForUrl(url);
+  const sourceDecision = approvedSources.find((item) => item.registrableDomain === registrableDomain);
 
-  if (!vendor) {
+  if (sourceDecision?.status === "REVOKED") {
     return {
-      vendorName: null,
+      vendorName: sourceDecision.vendorName,
       registrableDomain,
       verificationStatus: "UNVERIFIED",
       verificationEvidence:
-        "This domain is not in the approved official vendor registry. Review its ownership before monitoring.",
-      verificationEvidenceUrl: null,
+        `Approval for ${registrableDomain} was revoked. Monitoring is paused until official-source evidence is reviewed and approved again.`,
+      verificationEvidenceUrl: sourceDecision.evidenceUrl,
       verifiedAt: null,
     };
   }
 
+  const vendor = officialVendorSources.find((item) =>
+    item.registrableDomains.includes(registrableDomain),
+  );
+
+  if (vendor) {
+    return {
+      vendorName: vendor.vendorName,
+      registrableDomain,
+      verificationStatus: "OFFICIAL_VERIFIED",
+      verificationEvidence:
+        `The domain ${registrableDomain} is registered in the pilot source registry for ${vendor.vendorName}. ` +
+        "Selecting this page confirms it as an approved official source for monitoring.",
+      verificationEvidenceUrl: vendor.evidenceUrl,
+      verifiedAt: new Date(),
+    };
+  }
+
+  const approvedSource = sourceDecision?.status === "APPROVED" ? sourceDecision : null;
+  if (approvedSource) {
+    return {
+      vendorName: approvedSource.vendorName,
+      registrableDomain,
+      verificationStatus: "OFFICIAL_VERIFIED",
+      verificationEvidence:
+        `The domain ${registrableDomain} was approved as an official public source for ${approvedSource.vendorName} ` +
+        `on ${approvedSource.approvedAt.toISOString().slice(0, 10)} using recorded evidence.`,
+      verificationEvidenceUrl: approvedSource.evidenceUrl,
+      verifiedAt: approvedSource.approvedAt,
+    };
+  }
+
   return {
-    vendorName: vendor.vendorName,
+    vendorName: null,
     registrableDomain,
-    verificationStatus: "OFFICIAL_VERIFIED",
+    verificationStatus: "UNVERIFIED",
     verificationEvidence:
-      `The domain ${registrableDomain} is registered in the pilot source registry for ${vendor.vendorName}. ` +
-      "Selecting this page confirms it as an approved official source for monitoring.",
-    verificationEvidenceUrl: vendor.evidenceUrl,
-    verifiedAt: new Date(),
+      "This domain has not been approved as an official source. Review vendor-owned evidence and approve it before monitoring.",
+    verificationEvidenceUrl: null,
+    verifiedAt: null,
   };
+}
+
+export function getRegistrableDomainForUrl(url: string) {
+  const hostname = new URL(url).hostname.toLowerCase();
+  return getDomain(hostname) ?? hostname;
+}
+
+export function getOfficialRegistrySources() {
+  return officialVendorSources.flatMap((source) =>
+    source.registrableDomains.map((registrableDomain) => ({
+      vendorName: source.vendorName,
+      registrableDomain,
+      evidenceUrl: source.evidenceUrl,
+    })),
+  );
 }

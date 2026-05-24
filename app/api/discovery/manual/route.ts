@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 
 import { assertPublicHttpUrl } from "@/lib/crawler/publicUrl";
+import { listApprovedOfficialSources } from "@/lib/discovery/approvedSources";
 import { verifyOfficialDiscoverySource } from "@/lib/discovery/sourceVerification";
 import { discoverySessionSelect, discoverySuggestionSelect } from "@/lib/discovery/types";
 import { normalizePublicHttpUrl } from "@/lib/discovery/validation";
@@ -37,7 +38,8 @@ export async function POST(request: Request) {
     return NextResponse.json({ error: "Demo user not found." }, { status: 500 });
   }
 
-  const verification = verifyOfficialDiscoverySource(url);
+  const approvedSources = await listApprovedOfficialSources(user.id);
+  const verification = verifyOfficialDiscoverySource(url, approvedSources);
   const title = cleanTitle(input.title) ?? `${verification.vendorName ?? new URL(url).hostname} - Official page`;
   const session = await prisma.discoverySession.create({
     data: {

@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 
+import { listApprovedOfficialSources } from "@/lib/discovery/approvedSources";
 import { verifyOfficialDiscoverySource } from "@/lib/discovery/sourceVerification";
 import { DEMO_USER_EMAIL, monitorSelect } from "@/lib/monitors";
 import { prisma } from "@/lib/prisma";
@@ -108,6 +109,7 @@ export async function GET() {
       defaultFrequency: user.defaultFrequency,
       alertEmail: user.alertEmail,
       sources: user.monitors,
+      sourceApprovalIncident: user.monitors.some((monitor) => monitor.pauseReason === "SOURCE_REVOKED"),
       operation: {
         triggerSchedule: "Every 15 minutes; DAILY sources are scanned only when due.",
         nextScanDueAt: getNextScanDueAt(user.monitors),
@@ -159,10 +161,13 @@ export async function POST(request: Request) {
     return NextResponse.json({ error: "Demo user not found." }, { status: 500 });
   }
 
-  const monitors = await prisma.monitor.findMany({
-    where: { id: { in: monitorIds }, userId: user.id, isTest: false },
-    select: { id: true, url: true },
-  });
+  const [monitors, approvedSources] = await Promise.all([
+    prisma.monitor.findMany({
+      where: { id: { in: monitorIds }, userId: user.id, isTest: false },
+      select: { id: true, url: true },
+    }),
+    listApprovedOfficialSources(user.id),
+  ]);
 
   if (monitors.length !== monitorIds.length) {
     return NextResponse.json(
@@ -173,7 +178,7 @@ export async function POST(request: Request) {
 
   const verified = monitors.map((monitor) => ({
     monitor,
-    verification: verifyOfficialDiscoverySource(monitor.url),
+    verification: verifyOfficialDiscoverySource(monitor.url, approvedSources),
   }));
   const unverified = verified.find(({ verification }) => verification.verificationStatus !== "OFFICIAL_VERIFIED");
   if (unverified) {
@@ -212,7 +217,7 @@ export async function POST(request: Request) {
     }),
     prisma.monitor.updateMany({
       where: { userId: user.id, id: { notIn: monitorIds }, status: "ACTIVE" },
-      data: { status: "PAUSED" },
+      data: { status: "PAUSED", pauseReason: "PILOT_ISOLATION" },
     }),
     ...verified.map(({ monitor, verification }) =>
       prisma.monitor.update({
@@ -226,6 +231,7 @@ export async function POST(request: Request) {
           pilotTargetEndAt: targetEndAt,
           frequency: "DAILY",
           status: "ACTIVE",
+          pauseReason: null,
         },
       }),
     ),

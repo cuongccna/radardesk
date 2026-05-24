@@ -15,6 +15,7 @@ type Monitor = {
   url: string;
   frequency: MonitorFrequency;
   status: MonitorStatus;
+  pauseReason: "MANUAL" | "PILOT_ISOLATION" | "SOURCE_REVOKED" | null;
   lastRunAt: string | null;
   createdAt: string;
   updatedAt: string;
@@ -59,20 +60,16 @@ export function MonitorDashboard({ title }: { title: string }) {
   );
 
   useEffect(() => {
-    async function loadMonitors() {
+    async function loadInitialMonitors() {
       setIsLoading(true);
       setError(null);
 
       try {
-        const response = await fetch("/api/monitors", {
-          cache: "no-store",
-        });
+        const response = await fetch("/api/monitors", { cache: "no-store" });
         const body = await response.json();
-
         if (!response.ok) {
           throw new Error(body.error ?? "Could not load monitors.");
         }
-
         setMonitors(body.monitors);
       } catch (loadError) {
         setError(getErrorMessage(loadError));
@@ -81,8 +78,21 @@ export function MonitorDashboard({ title }: { title: string }) {
       }
     }
 
-    void loadMonitors();
+    void loadInitialMonitors();
   }, []);
+
+  async function reloadMonitors() {
+    try {
+      const response = await fetch("/api/monitors", { cache: "no-store" });
+      const body = await response.json();
+      if (!response.ok) {
+        throw new Error(body.error ?? "Could not load monitors.");
+      }
+      setMonitors(body.monitors);
+    } catch (loadError) {
+      setError(getErrorMessage(loadError));
+    }
+  }
 
   function beginEdit(monitor: Monitor) {
     setEditingId(monitor.id);
@@ -197,7 +207,7 @@ export function MonitorDashboard({ title }: { title: string }) {
             <p className="text-sm font-medium text-teal-700">RadarDesk</p>
             <h1 className="mt-2 text-3xl font-semibold tracking-normal">{title}</h1>
             <p className="mt-2 max-w-2xl text-sm leading-6 text-zinc-600">
-              Describe what you want to monitor. RadarDesk suggests public URLs, then you choose what becomes a monitor.
+              Describe any public market. RadarDesk suggests URLs, then you approve official sources before monitoring.
             </p>
           </div>
           <div className="grid grid-cols-2 gap-3 text-sm sm:flex">
@@ -215,7 +225,7 @@ export function MonitorDashboard({ title }: { title: string }) {
         <section className="flex flex-col gap-4">
           <PilotPanel />
 
-          <DiscoveryPanel onMonitorsCreated={addDiscoveredMonitors} />
+          <DiscoveryPanel onMonitorsCreated={addDiscoveredMonitors} onSourceStatusChanged={() => void reloadMonitors()} />
 
           <h2 className="text-lg font-semibold">Monitors</h2>
 
@@ -331,6 +341,9 @@ export function MonitorDashboard({ title }: { title: string }) {
                               >
                                 {monitor.status}
                               </span>
+                              {monitor.pauseReason === "SOURCE_REVOKED" ? (
+                                <p className="mt-1 text-xs text-rose-700">Official source revoked</p>
+                              ) : null}
                             </td>
                             <td className="px-4 py-4 text-zinc-600">{formatLastRun(monitor.lastRunAt)}</td>
                             <td className="px-4 py-4">

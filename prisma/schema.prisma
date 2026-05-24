@@ -13,17 +13,18 @@ datasource db {
 }
 
 model User {
-  id                String             @id @default(cuid())
-  email             String             @unique
-  name              String?
-  alertEmail        String?
-  minImportance     Importance         @default(HIGH)
-  defaultFrequency  Frequency          @default(DAILY)
-  monitors          Monitor[]
-  notifications     Notification[]
-  discoverySessions DiscoverySession[]
-  createdAt         DateTime           @default(now())
-  updatedAt         DateTime           @updatedAt
+  id                      String                   @id @default(cuid())
+  email                   String                   @unique
+  name                    String?
+  alertEmail              String?
+  minImportance           Importance               @default(HIGH)
+  defaultFrequency        Frequency                @default(DAILY)
+  monitors                Monitor[]
+  notifications           Notification[]
+  discoverySessions       DiscoverySession[]
+  approvedOfficialSources ApprovedOfficialSource[]
+  createdAt               DateTime                 @default(now())
+  updatedAt               DateTime                 @updatedAt
 }
 
 model Monitor {
@@ -34,6 +35,7 @@ model Monitor {
   url                  String
   frequency            Frequency             @default(DAILY)
   status               MonitorStatus         @default(ACTIVE)
+  pauseReason          MonitorPauseReason?
   lastRunAt            DateTime?
   externalProvider     String?
   externalWatchId      String?
@@ -77,27 +79,27 @@ model Snapshot {
 }
 
 model ChangeEvent {
-  id                 String         @id @default(cuid())
-  monitorId          String
-  monitor            Monitor        @relation(fields: [monitorId], references: [id], onDelete: Cascade)
-  previousSnapshotId String
-  previousSnapshot   Snapshot       @relation("PreviousSnapshot", fields: [previousSnapshotId], references: [id], onDelete: Restrict)
-  currentSnapshotId  String
-  currentSnapshot    Snapshot       @relation("CurrentSnapshot", fields: [currentSnapshotId], references: [id], onDelete: Restrict)
-  changeType         ChangeType     @default(UNKNOWN)
-  importance         Importance     @default(LOW)
-  summary            String?
-  diffText           String
-  aiReason           String?
-  businessImpact     String?
-  recommendedAction  String?
-  audience           String?
-  feedbackVerdict    AlertFeedbackVerdict?
-  feedbackActionTaken Boolean       @default(false)
-  feedbackNote       String?
-  feedbackAt         DateTime?
-  notifications      Notification[]
-  createdAt          DateTime       @default(now())
+  id                  String                @id @default(cuid())
+  monitorId           String
+  monitor             Monitor               @relation(fields: [monitorId], references: [id], onDelete: Cascade)
+  previousSnapshotId  String
+  previousSnapshot    Snapshot              @relation("PreviousSnapshot", fields: [previousSnapshotId], references: [id], onDelete: Restrict)
+  currentSnapshotId   String
+  currentSnapshot     Snapshot              @relation("CurrentSnapshot", fields: [currentSnapshotId], references: [id], onDelete: Restrict)
+  changeType          ChangeType            @default(UNKNOWN)
+  importance          Importance            @default(LOW)
+  summary             String?
+  diffText            String
+  aiReason            String?
+  businessImpact      String?
+  recommendedAction   String?
+  audience            String?
+  feedbackVerdict     AlertFeedbackVerdict?
+  feedbackActionTaken Boolean               @default(false)
+  feedbackNote        String?
+  feedbackAt          DateTime?
+  notifications       Notification[]
+  createdAt           DateTime              @default(now())
 
   @@index([monitorId])
   @@index([changeType])
@@ -133,6 +135,12 @@ enum MonitorStatus {
   ACTIVE
   PAUSED
   ERROR
+}
+
+enum MonitorPauseReason {
+  MANUAL
+  PILOT_ISOLATION
+  SOURCE_REVOKED
 }
 
 enum ChangeType {
@@ -262,6 +270,43 @@ model DiscoverySuggestion {
   @@index([verificationStatus])
 }
 
+model ApprovedOfficialSource {
+  id                String                       @id @default(cuid())
+  userId            String
+  user              User                         @relation(fields: [userId], references: [id], onDelete: Cascade)
+  vendorName        String
+  registrableDomain String
+  evidenceUrl       String
+  evidenceNote      String?
+  status            OfficialSourceApprovalStatus @default(APPROVED)
+  approvedAt        DateTime                     @default(now())
+  revokedAt         DateTime?
+  revokeReason      String?
+  events            OfficialSourceApprovalEvent[]
+  createdAt         DateTime                     @default(now())
+  updatedAt         DateTime                     @updatedAt
+
+  @@unique([userId, registrableDomain])
+  @@index([userId])
+  @@index([registrableDomain])
+}
+
+model OfficialSourceApprovalEvent {
+  id                   String                       @id @default(cuid())
+  sourceId             String
+  source               ApprovedOfficialSource       @relation(fields: [sourceId], references: [id], onDelete: Cascade)
+  action               OfficialSourceApprovalAction
+  actorLabel           String                       @default("pilot_operator")
+  evidenceUrl          String?
+  evidenceNote         String?
+  reason               String?
+  affectedMonitorCount Int                          @default(0)
+  createdAt            DateTime                     @default(now())
+
+  @@index([sourceId])
+  @@index([createdAt])
+}
+
 enum DiscoveryStatus {
   PENDING
   COMPLETED
@@ -271,4 +316,15 @@ enum DiscoveryStatus {
 enum DiscoveryVerificationStatus {
   UNVERIFIED
   OFFICIAL_VERIFIED
+}
+
+enum OfficialSourceApprovalStatus {
+  APPROVED
+  REVOKED
+}
+
+enum OfficialSourceApprovalAction {
+  APPROVED
+  REAPPROVED
+  REVOKED
 }

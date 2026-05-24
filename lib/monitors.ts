@@ -9,6 +9,7 @@ export const monitorSelect = {
   url: true,
   frequency: true,
   status: true,
+  pauseReason: true,
   lastRunAt: true,
   externalProvider: true,
   externalWatchId: true,

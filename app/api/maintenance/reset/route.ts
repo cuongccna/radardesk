@@ -67,6 +67,7 @@ export async function POST(request: Request) {
     prisma.monitorRun.deleteMany({ where: { monitor: { userId: user.id } } }),
     prisma.discoverySuggestion.deleteMany({ where: { session: { userId: user.id } } }),
     prisma.discoverySession.deleteMany({ where: { userId: user.id } }),
+    prisma.approvedOfficialSource.deleteMany({ where: { userId: user.id } }),
     prisma.monitor.deleteMany({ where: { userId: user.id } }),
     prisma.cronInvocation.deleteMany(),
     prisma.user.update({
@@ -83,7 +84,7 @@ export async function POST(request: Request) {
 }
 
 async function getResetPreview(userId: string) {
-  const [monitors, snapshots, changeEvents, notifications, monitorRuns, discoverySessions, cronInvocations] =
+  const [monitors, snapshots, changeEvents, notifications, monitorRuns, discoverySessions, approvedOfficialSources, cronInvocations] =
     await Promise.all([
       prisma.monitor.count({ where: { userId } }),
       prisma.snapshot.count({ where: { monitor: { userId } } }),
@@ -91,6 +92,7 @@ async function getResetPreview(userId: string) {
       prisma.notification.count({ where: { userId } }),
       prisma.monitorRun.count({ where: { monitor: { userId } } }),
       prisma.discoverySession.count({ where: { userId } }),
+      prisma.approvedOfficialSource.count({ where: { userId } }),
       prisma.cronInvocation.count(),
     ]);
 
@@ -101,6 +103,7 @@ async function getResetPreview(userId: string) {
     notifications,
     monitorRuns,
     discoverySessions,
+    approvedOfficialSources,
     cronInvocations,
   };
 }

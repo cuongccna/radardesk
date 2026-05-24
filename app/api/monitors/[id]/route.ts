@@ -1,6 +1,8 @@
 import { NextResponse } from "next/server";
 
 import { deleteExternalWatchForMonitor } from "@/lib/changedetection/sync";
+import { listApprovedOfficialSources } from "@/lib/discovery/approvedSources";
+import { verifyOfficialDiscoverySource } from "@/lib/discovery/sourceVerification";
 import {
   DEMO_USER_EMAIL,
   isUniqueConstraintError,
@@ -83,6 +85,7 @@ export async function PATCH(request: Request, context: MonitorRouteContext) {
       id: true,
       url: true,
       isTest: true,
+      pauseReason: true,
     },
   });
 
@@ -103,12 +106,32 @@ export async function PATCH(request: Request, context: MonitorRouteContext) {
     }
   }
 
+  if (normalized.data.status === "ACTIVE" && existing.pauseReason === "SOURCE_REVOKED" && !existing.isTest) {
+    const sourceDecisions = await listApprovedOfficialSources(user.id);
+    const sourceVerification = verifyOfficialDiscoverySource(existing.url, sourceDecisions);
+    if (sourceVerification.verificationStatus !== "OFFICIAL_VERIFIED") {
+      return NextResponse.json(
+        { error: "This monitor cannot resume because its official-source approval was revoked. Re-approve the source evidence first." },
+        { status: 409 },
+      );
+    }
+  }
+
+  const data = {
+    ...normalized.data,
+    ...(normalized.data.status === "ACTIVE"
+      ? { pauseReason: null }
+      : normalized.data.status === "PAUSED"
+        ? { pauseReason: existing.pauseReason === "SOURCE_REVOKED" ? "SOURCE_REVOKED" as const : "MANUAL" as const }
+        : {}),
+  };
+
   try {
     const monitor = await prisma.monitor.update({
       where: {
         id,
       },
-      data: normalized.data,
+      data,
       select: monitorSelect,
     });
 

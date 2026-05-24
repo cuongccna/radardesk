@@ -8,6 +8,7 @@ type Monitor = {
   url: string;
   frequency: "DAILY" | "EVERY_6_HOURS" | "WEEKLY" | "MANUAL";
   status: "ACTIVE" | "PAUSED" | "ERROR";
+  pauseReason: "MANUAL" | "PILOT_ISOLATION" | "SOURCE_REVOKED" | null;
   lastRunAt: string | null;
   createdAt: string;
   updatedAt: string;
@@ -45,9 +46,49 @@ type DiscoverySession = {
 
 type DiscoveryPanelProps = {
   onMonitorsCreated: (monitors: Monitor[]) => void;
+  onSourceStatusChanged: () => void;
 };
 
-export function DiscoveryPanel({ onMonitorsCreated }: DiscoveryPanelProps) {
+type ApprovalDraft = {
+  vendorName: string;
+  evidenceUrl: string;
+  evidenceNote: string;
+  confirmed: boolean;
+};
+
+type ApprovedSourceEvent = {
+  id: string;
+  action: "APPROVED" | "REAPPROVED" | "REVOKED";
+  reason: string | null;
+  affectedMonitorCount: number;
+  createdAt: string;
+};
+
+type ApprovedSource = {
+  vendorName: string;
+  registrableDomain: string;
+  evidenceUrl: string;
+  status: "APPROVED" | "REVOKED";
+  sourceKind: "PILOT_REGISTRY" | "OPERATOR_APPROVED";
+  approvedAt: string | null;
+  revokedAt: string | null;
+  revokeReason: string | null;
+  events: ApprovedSourceEvent[];
+  monitors: Array<{
+    id: string;
+    name: string;
+    status: "ACTIVE" | "PAUSED" | "ERROR";
+    pauseReason: "MANUAL" | "PILOT_ISOLATION" | "SOURCE_REVOKED" | null;
+    isPilot: boolean;
+  }>;
+};
+
+type RevocationDraft = {
+  reason: string;
+  confirmed: boolean;
+};
+
+export function DiscoveryPanel({ onMonitorsCreated, onSourceStatusChanged }: DiscoveryPanelProps) {
   const [query, setQuery] = useState("");
   const [manualTitle, setManualTitle] = useState("");
   const [manualUrl, setManualUrl] = useState("");
@@ -59,6 +100,12 @@ export function DiscoveryPanel({ onMonitorsCreated }: DiscoveryPanelProps) {
   const [isDiscovering, setIsDiscovering] = useState(false);
   const [isCheckingManualUrl, setIsCheckingManualUrl] = useState(false);
   const [isCreating, setIsCreating] = useState(false);
+  const [approvingId, setApprovingId] = useState<string | null>(null);
+  const [approvalDrafts, setApprovalDrafts] = useState<Record<string, ApprovalDraft>>({});
+  const [approvedSources, setApprovedSources] = useState<ApprovedSource[]>([]);
+  const [revocationDrafts, setRevocationDrafts] = useState<Record<string, RevocationDraft>>({});
+  const [isLoadingSources, setIsLoadingSources] = useState(true);
+  const [revokingDomain, setRevokingDomain] = useState<string | null>(null);
   const [message, setMessage] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
@@ -70,6 +117,19 @@ export function DiscoveryPanel({ onMonitorsCreated }: DiscoveryPanelProps) {
         .map((item) => item.id) ?? [],
     [activeSession],
   );
+
+  async function loadApprovedSources() {
+    try {
+      const response = await fetch("/api/discovery/approvals", { cache: "no-store" });
+      const body = await response.json();
+      if (!response.ok) throw new Error(body.error ?? "Could not load official-source approvals.");
+      setApprovedSources(body.sources ?? []);
+    } catch (loadError) {
+      setError(getErrorMessage(loadError));
+    } finally {
+      setIsLoadingSources(false);
+    }
+  }
 
   useEffect(() => {
     let isMounted = true;
@@ -97,6 +157,35 @@ export function DiscoveryPanel({ onMonitorsCreated }: DiscoveryPanelProps) {
     }
 
     void loadInitialSessions();
+
+    return () => {
+      isMounted = false;
+    };
+  }, []);
+
+  useEffect(() => {
+    let isMounted = true;
+
+    async function loadInitialApprovedSources() {
+      try {
+        const response = await fetch("/api/discovery/approvals", { cache: "no-store" });
+        const body = await response.json();
+        if (!response.ok) throw new Error(body.error ?? "Could not load official-source approvals.");
+        if (isMounted) {
+          setApprovedSources(body.sources ?? []);
+        }
+      } catch (loadError) {
+        if (isMounted) {
+          setError(getErrorMessage(loadError));
+        }
+      } finally {
+        if (isMounted) {
+          setIsLoadingSources(false);
+        }
+      }
+    }
+
+    void loadInitialApprovedSources();
 
     return () => {
       isMounted = false;
@@ -155,7 +244,7 @@ export function DiscoveryPanel({ onMonitorsCreated }: DiscoveryPanelProps) {
       setMessage(
         suggestion?.verificationStatus === "OFFICIAL_VERIFIED"
           ? "Official source verified. Review the evidence and select it to create a monitor."
-          : "This URL is not in the approved official source registry and cannot be monitored in the pilot.",
+          : "This domain needs official-source review. Add vendor evidence below to approve it for monitoring.",
       );
     } catch (verifyError) {
       setError(getErrorMessage(verifyError));
@@ -206,6 +295,8 @@ export function DiscoveryPanel({ onMonitorsCreated }: DiscoveryPanelProps) {
       setMessage(
         skippedCount > 0
           ? `Created ${createdMonitors.length} monitor(s). Skipped ${skippedCount}: ${firstSkippedReason ?? "not monitorable."}`
+          : body.pausedForRunningPilot && createdMonitors.length > 0
+            ? `Created ${createdMonitors.length} monitor(s) as paused. The measured pilot is running, so new sources will not be auto-scanned yet.`
           : `Created ${createdMonitors.length} monitor(s).`,
       );
     } catch (createError) {
@@ -213,6 +304,93 @@ export function DiscoveryPanel({ onMonitorsCreated }: DiscoveryPanelProps) {
     } finally {
       setIsCreating(false);
     }
+  }
+
+  async function approveOfficialSource(event: FormEvent<HTMLFormElement>, suggestion: DiscoverySuggestion) {
+    event.preventDefault();
+    const draft = approvalDrafts[suggestion.id] ?? emptyApprovalDraft();
+    setApprovingId(suggestion.id);
+    setError(null);
+    setMessage(null);
+
+    try {
+      const response = await fetch(`/api/discovery/suggestions/${suggestion.id}/approval`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          vendorName: draft.vendorName,
+          evidenceUrl: draft.evidenceUrl,
+          evidenceNote: draft.evidenceNote,
+          confirmOfficialSource: draft.confirmed,
+        }),
+      });
+      const body = await response.json();
+      if (!response.ok) throw new Error(body.error ?? "Could not approve official source.");
+
+      if (activeSession) {
+        await openSession(activeSession.id);
+      }
+      await loadApprovedSources();
+      setMessage(
+        `Approved ${body.approval.registrableDomain} as an official source for ${body.approval.vendorName}. Select its pages to create monitors.`,
+      );
+    } catch (approvalError) {
+      setError(getErrorMessage(approvalError));
+    } finally {
+      setApprovingId(null);
+    }
+  }
+
+  async function revokeOfficialSource(event: FormEvent<HTMLFormElement>, source: ApprovedSource) {
+    event.preventDefault();
+    const draft = revocationDrafts[source.registrableDomain] ?? emptyRevocationDraft();
+    setRevokingDomain(source.registrableDomain);
+    setError(null);
+    setMessage(null);
+
+    try {
+      const response = await fetch(
+        `/api/discovery/approvals/${encodeURIComponent(source.registrableDomain)}/revoke`,
+        {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ reason: draft.reason, confirmRevoke: draft.confirmed }),
+        },
+      );
+      const body = await response.json();
+      if (!response.ok) throw new Error(body.error ?? "Could not revoke official source approval.");
+
+      await loadApprovedSources();
+      if (activeSession) {
+        await openSession(activeSession.id);
+      }
+      onSourceStatusChanged();
+      setSelectedIds(new Set());
+      setMessage(
+        `Revoked ${source.registrableDomain}. Paused ${body.pausedMonitorCount} monitor(s).` +
+          (body.affectedPilotMonitorCount > 0
+            ? " This affects the measured pilot and its observation window must be reviewed."
+            : ""),
+      );
+    } catch (revokeError) {
+      setError(getErrorMessage(revokeError));
+    } finally {
+      setRevokingDomain(null);
+    }
+  }
+
+  function updateApprovalDraft(id: string, update: Partial<ApprovalDraft>) {
+    setApprovalDrafts((current) => ({
+      ...current,
+      [id]: { ...(current[id] ?? emptyApprovalDraft()), ...update },
+    }));
+  }
+
+  function updateRevocationDraft(domain: string, update: Partial<RevocationDraft>) {
+    setRevocationDrafts((current) => ({
+      ...current,
+      [domain]: { ...(current[domain] ?? emptyRevocationDraft()), ...update },
+    }));
   }
 
   function toggleSelection(id: string) {
@@ -238,7 +416,7 @@ export function DiscoveryPanel({ onMonitorsCreated }: DiscoveryPanelProps) {
           <h2 className="text-lg font-semibold">Discover URLs with AI</h2>
           <p className="mt-1 text-sm leading-6 text-zinc-600">
             Describe what you want to monitor. RadarDesk will find public URLs, explain why
-            each one matters, and let you choose what becomes a monitor.
+            each one matters, and let you approve official vendor sources before monitoring.
           </p>
         </div>
 
@@ -361,7 +539,7 @@ export function DiscoveryPanel({ onMonitorsCreated }: DiscoveryPanelProps) {
               ) : null}
 
               {activeSession.suggestions.map((suggestion) => (
-                <label
+                <div
                   key={suggestion.id}
                   className={`grid gap-3 border p-4 sm:grid-cols-[auto_minmax(0,1fr)_120px] ${
                     suggestion.verificationStatus === "OFFICIAL_VERIFIED"
@@ -370,6 +548,7 @@ export function DiscoveryPanel({ onMonitorsCreated }: DiscoveryPanelProps) {
                   }`}
                 >
                   <input
+                    aria-label={`Select ${suggestion.title} for monitoring`}
                     type="checkbox"
                     className="mt-1 size-4"
                     checked={selectedIds.has(suggestion.id)}
@@ -390,7 +569,7 @@ export function DiscoveryPanel({ onMonitorsCreated }: DiscoveryPanelProps) {
                         </span>
                       ) : (
                         <span className="border border-amber-200 bg-amber-50 px-2 py-0.5 text-xs font-semibold text-amber-700">
-                          Unverified source
+                          Needs source review
                         </span>
                       )}
                     </div>
@@ -423,6 +602,72 @@ export function DiscoveryPanel({ onMonitorsCreated }: DiscoveryPanelProps) {
                         </>
                       ) : null}
                     </div>
+                    {suggestion.verificationStatus !== "OFFICIAL_VERIFIED" ? (
+                      <form
+                        className="mt-3 grid gap-3 border border-amber-200 bg-amber-50 p-3"
+                        onSubmit={(event) => approveOfficialSource(event, suggestion)}
+                      >
+                        <p className="text-xs leading-5 text-amber-900">
+                          Approve only when this is a vendor-owned public domain. Evidence must be a public page
+                          on the same domain, such as About, Contact, product, or pricing.
+                        </p>
+                        <div className="grid gap-3 sm:grid-cols-2">
+                          <label className="flex flex-col gap-1.5 text-xs font-medium text-zinc-700">
+                            Vendor or organization
+                            <input
+                              value={approvalDrafts[suggestion.id]?.vendorName ?? ""}
+                              onChange={(event) =>
+                                updateApprovalDraft(suggestion.id, { vendorName: event.target.value })
+                              }
+                              className="h-9 border border-zinc-300 bg-white px-2 text-sm text-zinc-950 outline-none focus:border-teal-700"
+                              placeholder="Thai Son E-Invoice"
+                              required
+                            />
+                          </label>
+                          <label className="flex flex-col gap-1.5 text-xs font-medium text-zinc-700">
+                            Official evidence URL
+                            <input
+                              value={approvalDrafts[suggestion.id]?.evidenceUrl ?? ""}
+                              onChange={(event) =>
+                                updateApprovalDraft(suggestion.id, { evidenceUrl: event.target.value })
+                              }
+                              className="h-9 border border-zinc-300 bg-white px-2 text-sm text-zinc-950 outline-none focus:border-teal-700"
+                              placeholder={`https://${suggestion.registrableDomain ?? "vendor.vn"}/gioi-thieu`}
+                              required
+                            />
+                          </label>
+                        </div>
+                        <label className="flex flex-col gap-1.5 text-xs font-medium text-zinc-700">
+                          Evidence note
+                          <input
+                            value={approvalDrafts[suggestion.id]?.evidenceNote ?? ""}
+                            onChange={(event) =>
+                              updateApprovalDraft(suggestion.id, { evidenceNote: event.target.value })
+                            }
+                            className="h-9 border border-zinc-300 bg-white px-2 text-sm text-zinc-950 outline-none focus:border-teal-700"
+                            placeholder="Official product or company page confirming ownership"
+                          />
+                        </label>
+                        <label className="flex items-start gap-2 text-xs leading-5 text-zinc-700">
+                          <input
+                            type="checkbox"
+                            className="mt-0.5 size-4"
+                            checked={approvalDrafts[suggestion.id]?.confirmed ?? false}
+                            onChange={(event) =>
+                              updateApprovalDraft(suggestion.id, { confirmed: event.target.checked })
+                            }
+                          />
+                          I confirmed this is an official public source owned by the vendor.
+                        </label>
+                        <button
+                          type="submit"
+                          disabled={approvingId === suggestion.id || !(approvalDrafts[suggestion.id]?.confirmed ?? false)}
+                          className="h-9 w-fit border border-teal-700 bg-teal-700 px-3 text-xs font-medium text-white hover:bg-teal-800 disabled:cursor-not-allowed disabled:opacity-60"
+                        >
+                          {approvingId === suggestion.id ? "Approving..." : "Approve official source"}
+                        </button>
+                      </form>
+                    ) : null}
                   </div>
                   <div className="sm:text-right">
                     <div className="text-xs font-medium uppercase text-zinc-500">Relevance</div>
@@ -435,13 +680,13 @@ export function DiscoveryPanel({ onMonitorsCreated }: DiscoveryPanelProps) {
                       <div className="mt-1 break-all text-xs text-zinc-500">{suggestion.registrableDomain}</div>
                     ) : null}
                   </div>
-                </label>
+                </div>
               ))}
 
               {activeSession.suggestions.length > 0 ? (
                 <div className="sticky bottom-0 border border-zinc-200 bg-white p-3 shadow-sm">
                   <p className="mb-2 text-xs text-zinc-500">
-                    Pilot monitoring accepts only verified official vendor pages. Selecting a page confirms it for tracking.
+                    Monitoring accepts only approved official vendor pages. Approve a new domain with evidence once, then select its pages.
                   </p>
                   <button
                     type="button"
@@ -491,6 +736,112 @@ export function DiscoveryPanel({ onMonitorsCreated }: DiscoveryPanelProps) {
             ))}
           </div>
         </div>
+        <div className="border-t border-zinc-200 p-4">
+          <h2 className="text-base font-semibold">Official source approvals</h2>
+          <p className="mt-1 text-xs leading-5 text-zinc-500">
+            Evidence and revocations are retained for pilot audit. Revoking a domain pauses its monitors.
+          </p>
+        </div>
+        <div className="max-h-[820px] divide-y divide-zinc-200 overflow-y-auto border-t border-zinc-200">
+          {isLoadingSources ? <p className="p-4 text-sm text-zinc-500">Loading approvals...</p> : null}
+          {!isLoadingSources && approvedSources.length === 0 ? (
+            <p className="p-4 text-sm text-zinc-500">No approved official sources yet.</p>
+          ) : null}
+          {approvedSources.map((source) => (
+            <div key={source.registrableDomain} className="p-4 text-xs">
+              <div className="flex flex-wrap items-start justify-between gap-2">
+                <div className="min-w-0">
+                  <p className="text-sm font-medium text-zinc-900">{source.vendorName}</p>
+                  <p className="break-all text-zinc-500">{source.registrableDomain}</p>
+                </div>
+                <span
+                  className={`border px-2 py-0.5 font-semibold ${
+                    source.status === "APPROVED"
+                      ? "border-emerald-200 bg-emerald-50 text-emerald-700"
+                      : "border-rose-200 bg-rose-50 text-rose-700"
+                  }`}
+                >
+                  {source.status === "APPROVED" ? "Approved" : "Revoked"}
+                </span>
+              </div>
+              <p className="mt-2 text-zinc-500">
+                {source.sourceKind === "PILOT_REGISTRY" ? "Pilot registry source" : "Operator approved source"}
+              </p>
+              <a
+                href={source.evidenceUrl}
+                className="mt-1 block break-all font-medium text-teal-700 hover:text-teal-900"
+                target="_blank"
+                rel="noreferrer"
+              >
+                Evidence: {source.evidenceUrl}
+              </a>
+              {source.monitors.length > 0 ? (
+                <div className="mt-2 border border-zinc-200 bg-zinc-50 p-2 text-zinc-600">
+                  {source.monitors.map((monitor) => (
+                    <p key={monitor.id}>
+                      {monitor.name}: {monitor.status}
+                      {monitor.pauseReason === "SOURCE_REVOKED" ? " (source revoked)" : ""}
+                      {monitor.isPilot ? " - pilot source" : ""}
+                    </p>
+                  ))}
+                </div>
+              ) : null}
+              {source.events.length > 0 ? (
+                <div className="mt-2 border-l-2 border-zinc-200 pl-2 text-zinc-500">
+                  {source.events.slice(0, 3).map((sourceEvent) => (
+                    <p key={sourceEvent.id} className="mt-1">
+                      {sourceEvent.action} - {formatDate(sourceEvent.createdAt)}
+                      {sourceEvent.reason ? ` - ${sourceEvent.reason}` : ""}
+                      {sourceEvent.affectedMonitorCount > 0
+                        ? ` - ${sourceEvent.affectedMonitorCount} monitor(s) paused`
+                        : ""}
+                    </p>
+                  ))}
+                </div>
+              ) : null}
+              {source.status === "REVOKED" && source.revokeReason ? (
+                <p className="mt-2 text-rose-700">Reason: {source.revokeReason}</p>
+              ) : null}
+              {source.status === "APPROVED" ? (
+                <form className="mt-3 grid gap-2" onSubmit={(event) => revokeOfficialSource(event, source)}>
+                  <label className="flex flex-col gap-1 font-medium text-zinc-600">
+                    Revoke reason
+                    <input
+                      value={revocationDrafts[source.registrableDomain]?.reason ?? ""}
+                      onChange={(event) =>
+                        updateRevocationDraft(source.registrableDomain, { reason: event.target.value })
+                      }
+                      className="h-9 border border-zinc-300 bg-white px-2 text-sm text-zinc-900 outline-none focus:border-rose-500"
+                      placeholder="Wrong official source or obsolete approval"
+                      required
+                    />
+                  </label>
+                  <label className="flex items-start gap-2 leading-5 text-zinc-600">
+                    <input
+                      type="checkbox"
+                      checked={revocationDrafts[source.registrableDomain]?.confirmed ?? false}
+                      onChange={(event) =>
+                        updateRevocationDraft(source.registrableDomain, { confirmed: event.target.checked })
+                      }
+                      className="mt-0.5 size-4"
+                    />
+                    Pause monitoring for this domain and retain the audit record.
+                  </label>
+                  <button
+                    type="submit"
+                    disabled={
+                      revokingDomain === source.registrableDomain ||
+                      !(revocationDrafts[source.registrableDomain]?.confirmed ?? false)
+                    }
+                    className="h-9 border border-rose-300 px-3 font-medium text-rose-700 hover:border-rose-500 disabled:cursor-not-allowed disabled:opacity-60"
+                  >
+                    {revokingDomain === source.registrableDomain ? "Revoking..." : "Revoke and pause"}
+                  </button>
+                </form>
+              ) : null}
+            </div>
+          ))}
+        </div>
       </aside>
     </section>
   );
@@ -503,6 +854,19 @@ function formatDate(value: string) {
   }).format(new Date(value));
 }
 
+function emptyRevocationDraft(): RevocationDraft {
+  return { reason: "", confirmed: false };
+}
+
 function getErrorMessage(error: unknown) {
   return error instanceof Error ? error.message : "Something went wrong.";
+}
+
+function emptyApprovalDraft(): ApprovalDraft {
+  return {
+    vendorName: "",
+    evidenceUrl: "",
+    evidenceNote: "",
+    confirmed: false,
+  };
 }

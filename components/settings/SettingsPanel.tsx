@@ -15,6 +15,7 @@ type ResetPreview = {
   notifications: number;
   monitorRuns: number;
   discoverySessions: number;
+  approvedOfficialSources: number;
   cronInvocations: number;
 };
 

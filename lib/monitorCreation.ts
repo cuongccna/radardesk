@@ -1,4 +1,5 @@
 import { createExternalWatchForMonitor } from "@/lib/changedetection/sync";
+import { assertPublicHttpUrl } from "@/lib/crawler/publicUrl";
 import { normalizePublicHttpUrl } from "@/lib/discovery/validation";
 import { isUniqueConstraintError, monitorSelect, normalizeCreateMonitorInput } from "@/lib/monitors";
 import { prisma } from "@/lib/prisma";
@@ -10,6 +11,8 @@ export type CreateMonitorForUserInput = {
   frequency?: string;
   validateReachable?: boolean;
   isTest?: boolean;
+  status?: "ACTIVE" | "PAUSED";
+  pauseReason?: "MANUAL" | "PILOT_ISOLATION" | "SOURCE_REVOKED" | null;
 };
 
 export async function createMonitorForUser(input: CreateMonitorForUserInput) {
@@ -62,6 +65,8 @@ export async function createMonitorForUser(input: CreateMonitorForUserInput) {
         userId: input.userId,
         ...normalized.data,
         isTest: input.isTest ?? false,
+        status: input.status ?? "ACTIVE",
+        pauseReason: input.pauseReason ?? null,
         ...(externalMapping ?? {}),
       },
       select: monitorSelect,
@@ -77,10 +82,11 @@ export async function createMonitorForUser(input: CreateMonitorForUserInput) {
   }
 }
 
-async function preflightMonitorUrl(url: string) {
+export async function preflightMonitorUrl(url: string) {
   let currentUrl = url;
 
   for (let redirects = 0; redirects <= 5; redirects += 1) {
+    await assertPublicHttpUrl(currentUrl);
     const response = await fetch(currentUrl, {
       method: "GET",
       headers: {
@@ -101,6 +107,7 @@ async function preflightMonitorUrl(url: string) {
       if (!redirectedUrl) {
         throw new Error("Redirect target must be a public http or https URL.");
       }
+      await assertPublicHttpUrl(redirectedUrl);
       currentUrl = redirectedUrl;
       continue;
     }

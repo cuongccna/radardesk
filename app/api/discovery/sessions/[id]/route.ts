@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 
+import { listApprovedOfficialSources } from "@/lib/discovery/approvedSources";
 import { verifyOfficialDiscoverySource } from "@/lib/discovery/sourceVerification";
 import { discoverySessionSelect, discoverySuggestionSelect } from "@/lib/discovery/types";
 import { DEMO_USER_EMAIL } from "@/lib/monitors";
@@ -20,16 +21,19 @@ export async function GET(_request: Request, context: DiscoverySessionRouteConte
     return NextResponse.json({ error: "Demo user not found." }, { status: 500 });
   }
 
-  const session = await prisma.discoverySession.findFirst({
-    where: { id, userId: user.id },
-    select: {
-      ...discoverySessionSelect,
-      suggestions: {
-        orderBy: { sourceRank: "asc" },
-        select: discoverySuggestionSelect,
+  const [session, approvedSources] = await Promise.all([
+    prisma.discoverySession.findFirst({
+      where: { id, userId: user.id },
+      select: {
+        ...discoverySessionSelect,
+        suggestions: {
+          orderBy: { sourceRank: "asc" },
+          select: discoverySuggestionSelect,
+        },
       },
-    },
-  });
+    }),
+    listApprovedOfficialSources(user.id),
+  ]);
 
   if (!session) {
     return NextResponse.json({ error: "Discovery session not found." }, { status: 404 });
@@ -40,7 +44,7 @@ export async function GET(_request: Request, context: DiscoverySessionRouteConte
       ...session,
       suggestions: session.suggestions.map((suggestion) => ({
         ...suggestion,
-        ...verifyOfficialDiscoverySource(suggestion.url),
+        ...verifyOfficialDiscoverySource(suggestion.url, approvedSources),
       })),
     },
   });

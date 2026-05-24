@@ -29,6 +29,12 @@ export async function POST(_request: Request, context: RunMonitorRouteContext) {
   if (!monitor) {
     return NextResponse.json({ error: "Monitor not found." }, { status: 404 });
   }
+  if (!monitor.isTest && monitor.pauseReason === "SOURCE_REVOKED") {
+    return NextResponse.json(
+      { error: "Scan blocked because this monitor's official-source approval was revoked." },
+      { status: 409 },
+    );
+  }
 
   const result = await runMonitor(
     {

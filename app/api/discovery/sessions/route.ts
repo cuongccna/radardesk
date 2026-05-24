@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 
 import { getUrlDiscoveryProvider } from "@/lib/discovery/client";
+import { listApprovedOfficialSources } from "@/lib/discovery/approvedSources";
 import { verifyOfficialDiscoverySource } from "@/lib/discovery/sourceVerification";
 import { discoveryPromptSuggestions } from "@/lib/discovery/suggestions";
 import { discoverySessionSelect, discoverySuggestionSelect } from "@/lib/discovery/types";
@@ -22,31 +23,37 @@ export async function GET() {
     return NextResponse.json({ error: "Demo user not found." }, { status: 500 });
   }
 
-  const sessions = await prisma.discoverySession.findMany({
-    where: { userId: user.id },
-    orderBy: { createdAt: "desc" },
-    take: 20,
-    select: {
-      ...discoverySessionSelect,
-      suggestions: {
-        orderBy: { sourceRank: "asc" },
-        select: discoverySuggestionSelect,
+  const [sessions, approvedSources] = await Promise.all([
+    prisma.discoverySession.findMany({
+      where: { userId: user.id },
+      orderBy: { createdAt: "desc" },
+      take: 20,
+      select: {
+        ...discoverySessionSelect,
+        suggestions: {
+          orderBy: { sourceRank: "asc" },
+          select: discoverySuggestionSelect,
+        },
       },
-    },
-  });
+    }),
+    listApprovedOfficialSources(user.id),
+  ]);
 
   return NextResponse.json({
-    sessions: sessions.map(withCurrentVerification),
+    sessions: sessions.map((session) => withCurrentVerification(session, approvedSources)),
     promptSuggestions: discoveryPromptSuggestions,
   });
 }
 
-function withCurrentVerification<T extends { suggestions: Array<{ url: string }> }>(session: T) {
+function withCurrentVerification<T extends { suggestions: Array<{ url: string }> }>(
+  session: T,
+  approvedSources: Awaited<ReturnType<typeof listApprovedOfficialSources>>,
+) {
   return {
     ...session,
     suggestions: session.suggestions.map((suggestion) => ({
       ...suggestion,
-      ...verifyOfficialDiscoverySource(suggestion.url),
+      ...verifyOfficialDiscoverySource(suggestion.url, approvedSources),
     })),
   };
 }
@@ -73,6 +80,7 @@ export async function POST(request: Request) {
     return NextResponse.json({ error: "Demo user not found." }, { status: 500 });
   }
 
+  const approvedSources = await listApprovedOfficialSources(user.id);
   const providerName = process.env.DISCOVERY_PROVIDER ?? "console";
   const session = await prisma.discoverySession.create({
     data: {
@@ -92,7 +100,7 @@ export async function POST(request: Request) {
     if (suggestions.length > 0) {
       await prisma.discoverySuggestion.createMany({
         data: suggestions.map((suggestion, index) => {
-          const verification = verifyOfficialDiscoverySource(suggestion.url);
+          const verification = verifyOfficialDiscoverySource(suggestion.url, approvedSources);
 
           return {
             sessionId: session.id,
@@ -122,7 +130,7 @@ export async function POST(request: Request) {
       },
     });
 
-    return NextResponse.json({ session: completed });
+    return NextResponse.json({ session: withCurrentVerification(completed, approvedSources) });
   } catch (error) {
     const errorMessage = error instanceof Error ? error.message : "Could not discover URLs.";
     const failed = await prisma.discoverySession.update({

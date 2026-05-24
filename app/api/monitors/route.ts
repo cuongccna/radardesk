@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 
+import { listApprovedOfficialSources } from "@/lib/discovery/approvedSources";
 import { verifyOfficialDiscoverySource } from "@/lib/discovery/sourceVerification";
 import { createMonitorForUser } from "@/lib/monitorCreation";
 import { DEMO_USER_EMAIL, monitorSelect, normalizeCreateMonitorInput } from "@/lib/monitors";
@@ -17,7 +18,7 @@ export async function GET(request?: Request) {
     return NextResponse.json({ error: "Demo user not found." }, { status: 500 });
   }
 
-  const monitors = await prisma.monitor.findMany({
+  const [monitors, approvedSources] = await Promise.all([prisma.monitor.findMany({
     where: showQa
       ? {
           userId: user.id,
@@ -35,12 +36,12 @@ export async function GET(request?: Request) {
       createdAt: "desc",
     },
     select: monitorSelect,
-  });
+  }), listApprovedOfficialSources(user.id)]);
 
   const visibleMonitors = showQa
     ? monitors
     : monitors.filter(
-        (monitor) => verifyOfficialDiscoverySource(monitor.url).verificationStatus === "OFFICIAL_VERIFIED",
+        (monitor) => verifyOfficialDiscoverySource(monitor.url, approvedSources).verificationStatus === "OFFICIAL_VERIFIED",
       );
 
   return NextResponse.json({ monitors: visibleMonitors, view: showQa ? "qa" : "campaign" });
